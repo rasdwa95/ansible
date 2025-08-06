@@ -1,0 +1,126 @@
+---
+- name: Установка Docker
+  hosts: all
+  become: yes
+
+  tasks:
+    - name: Установка Docker (только для группы app)
+      block:
+        - name: Проверяем версии Linux
+          debug:
+            var: ansible_os_family
+
+        - name: Установка Docker для Debian
+          block:
+            - name: Установка зависимостей
+              apt:
+                name: "{{ item }}"
+                state: present
+                update_cache: yes
+              loop:
+                - apt-transport-https
+                - ca-certificates
+                - curl
+                - gnupg-agent
+                - software-properties-common
+
+            - name: Добавление GPG-ключа
+              apt_key:
+                url: https://download.docker.com/linux/ubuntu/gpg
+                state: present
+
+            - name: Добавление Docker репозитория
+              apt_repository:
+                repo: deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
+                state: present
+
+            - name: Установка Docker
+              apt:
+                name: "{{ item }}"
+                state: latest
+              loop:
+                - docker-ce
+                - docker-ce-cli
+                - containerd.io
+
+            - name: Запуск и включение Docker
+              service:
+                name: docker
+                state: started
+                enabled: yes
+
+            - name: Добавление пользователя в группу docker
+              user:
+                name: "{{ ansible_user }}"
+                groups: docker
+                append: yes
+          when: ansible_os_family == "Debian"
+
+        - name: Установка Docker для CentOS/RHEL
+          block:
+            - name: Установка зависимостей
+              package:
+                name:
+                  - yum-utils
+                  - device-mapper-persistent-data
+                  - lvm2
+                  - curl
+                state: present
+              when: ansible_pkg_mgr == "yum"
+
+            - name: Добавление Docker репозитория
+              command: yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+              changed_when: false
+              when: ansible_pkg_mgr == "yum"
+
+            - name: Установка Docker CE
+              package:
+                name:
+                  - docker-ce
+                  - docker-ce-cli
+                  - containerd.io
+                state: latest
+
+            - name: Запуск и включение Docker
+              service:
+                name: docker
+                state: started
+                enabled: yes
+
+            - name: Добавление пользователя в группу docker
+              user:
+                name: "{{ ansible_user }}"
+                groups: docker
+                append: yes
+          when: ansible_os_family == "RedHat"
+      when: "'app' in group_names"
+
+    - name: Установка postgres (только для групп database)
+      block:
+        - name: Установка PostgreSQL {{ postgres_version }}
+          apt:
+            name: "postgresql-{{ postgres_version }}"
+            state: present
+            update_cache: yes
+
+        - name: Создание data-директории {{ postgres_data_dir }}
+          file:
+            path: "{{ postgres_data_dir }}"
+            state: directory
+            owner: postgres
+            group: postgres
+            mode: "0700"
+
+        - name: Настройка data_directory в конфиге
+          lineinfile:
+            path: "/etc/postgresql/{{ postgres_version }}/main/postgresql.conf"
+            regexp: "^data_directory ="
+            line: "data_directory = '{{ postgres_data_dir }}'"
+            backup: yes
+
+        - name: Запуск PostgreSQL
+          service:
+            name: "postgresql@{{ postgres_version }}-main"
+            state: started
+            enabled: yes
+      when: "'database' in group_names"
